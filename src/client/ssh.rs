@@ -76,7 +76,10 @@ impl SshAgentAuth {
         let (fingerprint, sig_bytes) = if let Ok(sock) = std::env::var("SSH_AUTH_SOCK") {
             self.sign_with_agent(&sock, namespace, &message)?
         } else {
-            self.sign_with_key_file(namespace, &message)?
+            let key_path = dirs::home_dir()
+                .context("No home directory found")?
+                .join(".ssh/id_ed25519");
+            self.sign_with_key_file(&key_path, namespace, &message)?
         };
 
         let sig_b64 = base64::engine::general_purpose::STANDARD.encode(&sig_bytes);
@@ -189,33 +192,33 @@ impl SshAgentAuth {
         Ok(keys)
     }
 
-    fn sign_with_key_file(&self, namespace: &str, message: &[u8]) -> Result<(String, Vec<u8>)> {
-        let key_path = dirs::home_dir()
-            .context("No home directory found")?
-            .join(".ssh/id_ed25519");
-
-        let key_data = std::fs::read_to_string(&key_path)
+    fn sign_with_key_file(
+        &self,
+        key_path: &std::path::Path,
+        namespace: &str,
+        message: &[u8],
+    ) -> Result<(String, Vec<u8>)> {
+        let key_data = std::fs::read_to_string(key_path)
             .with_context(|| format!("Failed to read {}", key_path.display()))?;
 
-        let private_key = ssh_key::PrivateKey::from_openssh(&key_data)
+        let private_key = ssh_key_crypto::PrivateKey::from_openssh(&key_data)
             .context("Failed to parse SSH private key")?;
 
-        if let Some(ref wanted_fp) = self.fingerprint {
-            let actual_fp = private_key.fingerprint(HashAlg::Sha256).to_string();
-            if &actual_fp != wanted_fp {
-                anyhow::bail!("Key fingerprint mismatch: wanted {wanted_fp}, got {actual_fp}");
-            }
+        let fingerprint = private_key
+            .fingerprint(ssh_key_crypto::HashAlg::Sha256)
+            .to_string();
+        if let Some(ref wanted_fp) = self.fingerprint
+            && wanted_fp != &fingerprint
+        {
+            anyhow::bail!("Key fingerprint mismatch: wanted {wanted_fp}, got {fingerprint}");
         }
 
-        let fingerprint = private_key.fingerprint(HashAlg::Sha256).to_string();
-
         let sshsig = private_key
-            .sign(namespace, HashAlg::Sha512, message)
+            .sign(namespace, ssh_key_crypto::HashAlg::Sha512, message)
             .map_err(|e| anyhow::anyhow!("Failed to sign: {e}"))?;
 
         let mut sig_bytes = Vec::new();
-        sshsig
-            .encode(&mut sig_bytes)
+        ssh_key_crypto::encoding::Encode::encode(&sshsig, &mut sig_bytes)
             .context("Failed to encode SSHSIG")?;
 
         Ok((fingerprint, sig_bytes))
@@ -254,7 +257,10 @@ impl SshAgentAuth {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use ssh_encoding::Decode;
+    use ssh_key_crypto::{
+        HashAlg as CryptoHashAlg,
+        encoding::{Decode, Encode},
+    };
     use std::io::{Read, Write};
     use std::os::unix::net::UnixListener;
     use std::time::{Duration, Instant};
@@ -281,16 +287,49 @@ mod tests {
     }
 
     #[test]
+    fn file_signing_reads_an_openssh_key_and_checks_the_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("id_ed25519");
+        let private_key = ssh_key_crypto::PrivateKey::random(
+            &mut ssh_key_crypto::rand_core::UnwrapErr(ssh_key_crypto::getrandom::SysRng),
+            ssh_key_crypto::Algorithm::Ed25519,
+        )
+        .unwrap();
+        let openssh = private_key
+            .to_openssh(ssh_key_crypto::LineEnding::LF)
+            .unwrap();
+        std::fs::write(&key_path, openssh.as_bytes()).unwrap();
+
+        let public_key = private_key.public_key();
+        let fingerprint = public_key.fingerprint(CryptoHashAlg::Sha256).to_string();
+        let (reported, bytes) = SshAgentAuth::new(Some(fingerprint.clone()))
+            .sign_with_key_file(&key_path, "test-namespace", b"body")
+            .unwrap();
+        let signature = ssh_key_crypto::SshSig::decode(&mut bytes.as_slice()).unwrap();
+        assert_eq!(reported, fingerprint);
+        public_key
+            .verify("test-namespace", b"body", &signature)
+            .unwrap();
+        assert!(
+            SshAgentAuth::new(Some("SHA256:wrong".into()))
+                .sign_with_key_file(&key_path, "test-namespace", b"body")
+                .is_err()
+        );
+    }
+
+    #[test]
     fn agent_signing_selects_ed25519_from_mixed_keys_and_verifies_sshsig() {
-        let private_key =
-            ssh_key::PrivateKey::random(&mut rand_core::OsRng, ssh_key::Algorithm::Ed25519)
-                .unwrap();
+        let private_key = ssh_key_crypto::PrivateKey::random(
+            &mut ssh_key_crypto::rand_core::UnwrapErr(ssh_key_crypto::getrandom::SysRng),
+            ssh_key_crypto::Algorithm::Ed25519,
+        )
+        .unwrap();
         let public_key = private_key.public_key().clone();
-        let fingerprint = public_key.fingerprint(HashAlg::Sha256).to_string();
+        let fingerprint = public_key.fingerprint(CryptoHashAlg::Sha256).to_string();
         let namespace = "kunobi-agent-test";
         let message = b"request body signed by the synthetic agent";
         let expected = private_key
-            .sign(namespace, HashAlg::Sha512, message)
+            .sign(namespace, CryptoHashAlg::Sha512, message)
             .unwrap();
 
         // Keep the Unix socket path short enough for macOS. No process
@@ -328,7 +367,7 @@ mod tests {
             assert_eq!(read_packet(&mut socket), [11]);
 
             // ECDSA parsing must work before the client can select Ed25519.
-            let other_key = PublicKey::from_openssh(
+            let other_key = ssh_key_crypto::PublicKey::from_openssh(
                 "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHxUGDfJZXgCXPMYfKhFMWbHd/F6OJgGsUIMDJYJGzaLLQDn7JDLZ8uS3Z4ZJgU9XdVPvIKW+L6m4GJBgMilAck= test@example.com",
             )
             .unwrap();
@@ -350,7 +389,7 @@ mod tests {
             assert_eq!(read_packet(&mut socket), request);
 
             let mut signature = Vec::new();
-            expected.signature().encode(&mut signature).unwrap();
+            Encode::encode(expected.signature(), &mut signature).unwrap();
             let mut response = vec![14];
             ssh_string(&signature, &mut response);
             write_packet(&mut socket, &response);
@@ -364,7 +403,7 @@ mod tests {
         server.join().unwrap();
         let (actual_fingerprint, bytes) = result.unwrap();
         assert_eq!(actual_fingerprint, fingerprint);
-        let signature = SshSig::decode(&mut bytes.as_slice()).unwrap();
+        let signature = ssh_key_crypto::SshSig::decode(&mut bytes.as_slice()).unwrap();
         public_key.verify(namespace, message, &signature).unwrap();
         assert!(
             public_key

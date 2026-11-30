@@ -21,7 +21,8 @@ signature = "2.2"
 thiserror = "2.0"
 
 [dev-dependencies]
-ssh-key = { version = "0.6.7", default-features = false, features = ["ed25519"] }
+ssh-key-crypto.workspace = true
+signature-crypto = { package = "signature", version = "3" }
 rand = "0.10"
 anyhow = "1.0"
 

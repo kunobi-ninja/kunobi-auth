@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use sha2::{Digest, Sha256};
-use ssh_encoding::Decode;
-#[cfg(test)]
-use ssh_encoding::Encode;
-use ssh_key::{Algorithm, HashAlg, PublicKey, SshSig};
+use ssh_key::{Algorithm, HashAlg, PublicKey};
+use ssh_key_crypto::{
+    SshSig,
+    encoding::Decode,
+    public::{Ed25519PublicKey, KeyData},
+};
 use tokio::sync::RwLock;
 use tracing::warn;
 
@@ -539,8 +541,14 @@ pub fn verify_ssh_signature(
     }
 
     // 7. Verify signature.
-    parsed_key
+    let ed25519 = parsed_key
         .public_key
+        .key_data()
+        .ed25519()
+        .ok_or_else(|| AuthError::Unauthorized("only Ed25519 keys are accepted".into()))?;
+    let verifying_key =
+        ssh_key_crypto::PublicKey::new(KeyData::Ed25519(Ed25519PublicKey(ed25519.0)), "");
+    verifying_key
         .verify(namespace, &message, &sshsig)
         .map_err(|e| AuthError::Unauthorized(format!("signature verification failed: {e}")))?;
 
@@ -614,6 +622,17 @@ pub async fn verify_ssh_signature_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssh_key_crypto::{HashAlg as CryptoHashAlg, PrivateKey, encoding::Encode};
+
+    fn signing_key() -> (PrivateKey, ParsedAuthorizedKey) {
+        let private = PrivateKey::random(
+            &mut ssh_key_crypto::rand_core::UnwrapErr(ssh_key_crypto::getrandom::SysRng),
+            ssh_key_crypto::Algorithm::Ed25519,
+        )
+        .unwrap();
+        let parsed = parse_authorized_key(&private.public_key().to_openssh().unwrap()).unwrap();
+        (private, parsed)
+    }
 
     fn sample_header_str() -> String {
         let sig_b64 = B64.encode(b"fakesigbytes");
@@ -1113,16 +1132,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_verify_rejects_revoked_key() {
-        use rand_core::OsRng;
-        let private_key = ssh_key::PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-        let public_key = private_key.public_key().clone();
-        let fingerprint = public_key.fingerprint(HashAlg::Sha256).to_string();
-        let comment = public_key.comment().to_string();
-        let parsed = ParsedAuthorizedKey {
-            fingerprint: fingerprint.clone(),
-            public_key,
-            comment,
-        };
+        let (private_key, parsed) = signing_key();
+        let fingerprint = parsed.fingerprint.clone();
 
         let mut revoked = HashSet::new();
         revoked.insert(fingerprint.clone());
@@ -1136,7 +1147,7 @@ mod tests {
         let now_ts = current_unix_ts();
         let message = build_signed_message(&now_ts, "nonce123", "GET", "/", &[]);
         let sshsig = private_key
-            .sign("test-ns", HashAlg::Sha512, &message)
+            .sign("test-ns", CryptoHashAlg::Sha512, &message)
             .unwrap();
         let sig_b64 = encode_sshsig(&sshsig);
 
@@ -1160,16 +1171,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_end_to_end_verify_succeeds() {
-        use rand_core::OsRng;
-        let private_key = ssh_key::PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-        let public_key = private_key.public_key().clone();
-        let fingerprint = public_key.fingerprint(HashAlg::Sha256).to_string();
-        let comment = public_key.comment().to_string();
-        let parsed = ParsedAuthorizedKey {
-            fingerprint: fingerprint.clone(),
-            public_key,
-            comment: comment.clone(),
-        };
+        let (private_key, parsed) = signing_key();
+        let fingerprint = parsed.fingerprint.clone();
+        let comment = parsed.comment.clone();
         let provider = CompiledSshProvider {
             name: "myservice".into(),
             keys: vec![parsed],
@@ -1181,7 +1185,7 @@ mod tests {
         let body = b"request body";
         let message = build_signed_message(&now_ts, "unique-nonce", "POST", "/api/v1/action", body);
         let sshsig = private_key
-            .sign("my-service-ns", HashAlg::Sha512, &message)
+            .sign("my-service-ns", CryptoHashAlg::Sha512, &message)
             .unwrap();
         let sig_b64 = encode_sshsig(&sshsig);
 
@@ -1208,16 +1212,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_wrong_namespace_fails() {
-        use rand_core::OsRng;
-        let private_key = ssh_key::PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-        let public_key = private_key.public_key().clone();
-        let fingerprint = public_key.fingerprint(HashAlg::Sha256).to_string();
-        let comment = public_key.comment().to_string();
-        let parsed = ParsedAuthorizedKey {
-            fingerprint: fingerprint.clone(),
-            public_key,
-            comment,
-        };
+        let (private_key, parsed) = signing_key();
+        let fingerprint = parsed.fingerprint.clone();
         let provider = CompiledSshProvider {
             name: "svc".into(),
             keys: vec![parsed],
@@ -1229,7 +1225,7 @@ mod tests {
         let message = build_signed_message(&now_ts, "n1", "GET", "/", &[]);
         // Sign with "service-a"
         let sshsig = private_key
-            .sign("service-a", HashAlg::Sha512, &message)
+            .sign("service-a", CryptoHashAlg::Sha512, &message)
             .unwrap();
         let sig_b64 = encode_sshsig(&sshsig);
 
@@ -1356,16 +1352,8 @@ mod tests {
 
     #[tokio::test]
     async fn checked_verify_succeeds_then_rejects_replay() {
-        use rand_core::OsRng;
-        let private_key = ssh_key::PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-        let public_key = private_key.public_key().clone();
-        let fingerprint = public_key.fingerprint(HashAlg::Sha256).to_string();
-        let comment = public_key.comment().to_string();
-        let parsed = ParsedAuthorizedKey {
-            fingerprint: fingerprint.clone(),
-            public_key,
-            comment,
-        };
+        let (private_key, parsed) = signing_key();
+        let fingerprint = parsed.fingerprint.clone();
         let provider = CompiledSshProvider {
             name: "svc".into(),
             keys: vec![parsed],
@@ -1376,7 +1364,7 @@ mod tests {
         let now_ts = current_unix_ts();
         let message = build_signed_message(&now_ts, "nonce-xyz", "GET", "/", &[]);
         let sshsig = private_key
-            .sign("svc-ns", HashAlg::Sha512, &message)
+            .sign("svc-ns", CryptoHashAlg::Sha512, &message)
             .unwrap();
         let sig_b64 = encode_sshsig(&sshsig);
         let header_str = format!(
@@ -1422,16 +1410,8 @@ mod tests {
     /// genuinely-signed request.
     #[tokio::test]
     async fn checked_verify_does_not_consume_nonce_on_bad_signature() {
-        use rand_core::OsRng;
-        let private_key = ssh_key::PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-        let public_key = private_key.public_key().clone();
-        let fingerprint = public_key.fingerprint(HashAlg::Sha256).to_string();
-        let comment = public_key.comment().to_string();
-        let parsed = ParsedAuthorizedKey {
-            fingerprint: fingerprint.clone(),
-            public_key,
-            comment,
-        };
+        let (private_key, parsed) = signing_key();
+        let fingerprint = parsed.fingerprint.clone();
         let provider = CompiledSshProvider {
             name: "svc".into(),
             keys: vec![parsed],
@@ -1465,7 +1445,7 @@ mod tests {
         // The same nonce must still be accepted for a properly-signed request.
         let message = build_signed_message(&now_ts, "shared-nonce", "GET", "/", &[]);
         let sshsig = private_key
-            .sign("svc-ns", HashAlg::Sha512, &message)
+            .sign("svc-ns", CryptoHashAlg::Sha512, &message)
             .unwrap();
         let sig_b64 = encode_sshsig(&sshsig);
         let good_header_str = format!(
