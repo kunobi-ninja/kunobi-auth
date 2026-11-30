@@ -77,19 +77,26 @@ pub fn verify_rsa_signature(
     signature: &[u8],
 ) -> Result<(), SignatureVerificationError> {
     let (n, e) = rsa_public_key(key).map_err(SignatureVerificationError::InvalidKey)?;
-    // let's n and e as a big integers to prevent issues with leading zeros
-    // according to https://datatracker.ietf.org/doc/html/rfc7518#section-6.3.1.1
-    // `n` is always unsigned (hence has sign plus)
-
-    let n_bigint = rsa::BigUint::from_bytes_be(n.deref());
-    let e_bigint = rsa::BigUint::from_bytes_be(e.deref());
-    let public_key = rsa::RsaPublicKey::new(n_bigint, e_bigint)
-        .map_err(|e| SignatureVerificationError::InvalidKey(e.to_string()))?;
+    let modulus = decode_rsa_component(n);
+    let exponent = decode_rsa_component(e);
+    // Keep the existing upper bound on the work a remotely supplied key can require.
+    let public_key =
+        rsa::PublicKey::new_with_size_limits(modulus, exponent, rsa::PublicKey::MIN_SIZE..=4096)
+            .map_err(|e| SignatureVerificationError::InvalidKey(e.to_string()))?;
 
     public_key
         .verify(padding, msg, signature)
         .map_err(|_| SignatureVerificationError::CryptoError("bad signature".to_string()))
 }
+
+fn decode_rsa_component(bytes: &[u8]) -> rsa::BoxedUint {
+    // Some providers include leading zeros. Keep them out of the fixed-precision integer.
+    match bytes.iter().position(|&byte| byte != 0) {
+        Some(start) => rsa::BoxedUint::from_be_slice_vartime(&bytes[start..]),
+        None => rsa::BoxedUint::zero(),
+    }
+}
+
 /// According to RFC5480, Section-2.2 implementations of Elliptic Curve Cryptography MUST support the uncompressed form.
 /// The first octet of the octet string indicates whether the uncompressed or compressed form is used. For the uncompressed
 /// form, the first octet has to be 0x04.
@@ -178,12 +185,23 @@ pub fn verify_ed_signature(
 
 #[cfg(test)]
 mod tests {
-    use crate::core::crypto::verify_rsa_signature;
+    use crate::core::crypto::{decode_rsa_component, verify_rsa_signature};
     use crate::core::CoreJsonWebKey;
 
     use base64::prelude::BASE64_URL_SAFE_NO_PAD;
     use base64::Engine;
     use sha2::Digest;
+
+    #[test]
+    fn test_rsa_component_precision_ignores_leading_zeros() {
+        let mut padded = [0; 17];
+        padded[16] = 3;
+        let result = decode_rsa_component(&padded);
+        let canonical = decode_rsa_component(&[3]);
+        assert_eq!(result, canonical);
+        assert_eq!(result.bits_precision(), canonical.bits_precision());
+        assert_eq!(decode_rsa_component(&[0; 17]), rsa::BoxedUint::zero());
+    }
 
     #[test]
     fn test_leading_zeros_are_parsed_correctly() {
