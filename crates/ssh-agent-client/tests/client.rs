@@ -1,8 +1,9 @@
-use signature::Signer;
+use signature_crypto::Signer;
 use ssh_agent_client_rs::{Client, Error, Identity};
 use ssh_encoding::Decode;
+use ssh_key::PublicKey;
 use ssh_key::Signature;
-use ssh_key::{PrivateKey, PublicKey};
+use ssh_key_crypto::PrivateKey;
 
 mod mock;
 use mock::MockSocket;
@@ -45,7 +46,9 @@ fn test_sign_with_identity() {
 
     let result = client.sign(pubkey_identity, TEST_DATA).unwrap();
 
-    assert_eq!(private_key.key_data().sign(TEST_DATA.as_ref()), result);
+    let expected: ssh_key_crypto::Signature = private_key.key_data().sign(TEST_DATA);
+    assert_eq!(result.algorithm(), ssh_key::Algorithm::Ed25519);
+    assert_eq!(expected.as_bytes(), result.as_bytes());
 }
 
 #[test]

@@ -13,6 +13,9 @@ ignore = [
     # public keys and verify signatures. The optional JWT provider also supports
     # RSA signing; this existing exception does not resolve that timing risk.
     "RUSTSEC-2023-0071",
+    # Chrono is unmaintained (informational). The public audit event
+    # exposes its timestamp type. Revisit when changing that API.
+    "RUSTSEC-2026-0543",
 ]
 
 [bans]

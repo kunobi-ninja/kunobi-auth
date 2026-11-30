@@ -1,6 +1,6 @@
 use bytes::BytesMut;
 use rand::{Rng, rng};
-use signature::Verifier;
+use signature_crypto::Verifier;
 use ssh_agent_client_rs::Client;
 use ssh_key::{Algorithm, Certificate, PublicKey};
 use std::env;
@@ -25,14 +25,15 @@ fn main() -> anyhow::Result<()> {
     rng().fill_bytes(&mut data);
     let data = data.freeze();
 
-    if key_type.contains("-cert-") {
+    let (key_data, sig) = if key_type.contains("-cert-") {
         let cert = Certificate::from_openssh(&identity)?;
         anyhow::ensure!(
             cert.algorithm() == Algorithm::Ed25519,
             "This verification example supports Ed25519 certificates only"
         );
         let sig = client.sign(&cert, &data)?;
-        cert.public_key().verify(&data, &sig)?;
+        let cert = ssh_key_crypto::Certificate::from_openssh(&identity)?;
+        (cert.public_key().clone(), sig)
     } else {
         let key = PublicKey::from_openssh(&identity)?;
         anyhow::ensure!(
@@ -40,7 +41,14 @@ fn main() -> anyhow::Result<()> {
             "This verification example supports Ed25519 keys only"
         );
         let sig = client.sign(&key, &data)?;
-        key.key_data().verify(&data, &sig)?;
-    }
+        let key = ssh_key_crypto::PublicKey::from_openssh(&identity)?;
+        (key.key_data().clone(), sig)
+    };
+    anyhow::ensure!(
+        sig.algorithm() == Algorithm::Ed25519,
+        "SSH agent returned a non-Ed25519 signature"
+    );
+    let sig = ssh_key_crypto::Signature::new(ssh_key_crypto::Algorithm::Ed25519, sig.as_bytes())?;
+    key_data.verify(&data, &sig)?;
     Ok(())
 }
