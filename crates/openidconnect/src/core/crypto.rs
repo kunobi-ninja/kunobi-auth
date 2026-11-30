@@ -77,14 +77,13 @@ pub fn verify_rsa_signature(
     signature: &[u8],
 ) -> Result<(), SignatureVerificationError> {
     let (n, e) = rsa_public_key(key).map_err(SignatureVerificationError::InvalidKey)?;
-    // let's n and e as a big integers to prevent issues with leading zeros
-    // according to https://datatracker.ietf.org/doc/html/rfc7518#section-6.3.1.1
-    // `n` is always unsigned (hence has sign plus)
-
-    let n_bigint = rsa::BigUint::from_bytes_be(n.deref());
-    let e_bigint = rsa::BigUint::from_bytes_be(e.deref());
-    let public_key = rsa::RsaPublicKey::new(n_bigint, e_bigint)
-        .map_err(|e| SignatureVerificationError::InvalidKey(e.to_string()))?;
+    // RFC 7518 encodes these components as unsigned big-endian integers.
+    let modulus = rsa::BoxedUint::from_be_slice_vartime(n.deref());
+    let exponent = rsa::BoxedUint::from_be_slice_vartime(e.deref());
+    // Keep the existing upper bound on the work a remotely supplied key can require.
+    let public_key =
+        rsa::PublicKey::new_with_size_limits(modulus, exponent, rsa::PublicKey::MIN_SIZE..=4096)
+            .map_err(|e| SignatureVerificationError::InvalidKey(e.to_string()))?;
 
     public_key
         .verify(padding, msg, signature)
