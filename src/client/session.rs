@@ -77,7 +77,7 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 /// back to flag-only operation.
 pub fn parent_pid() -> Option<u32> {
     let me = Pid::from_u32(std::process::id());
-    let mut sys = System::new();
+    let mut sys = System::new().ok()?;
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[me]),
         true,
@@ -89,10 +89,14 @@ pub fn parent_pid() -> Option<u32> {
 /// Check whether `pid` corresponds to a currently-running process.
 /// Used by [`gc_dead_sessions`] to prune stale session files; exposed
 /// publicly because callers occasionally want to verify a recovered
-/// PID is still live before trusting any state attached to it.
+/// PID is still live before trusting any state attached to it. Returns
+/// false if the process table cannot be initialized.
 pub fn is_pid_alive(pid: u32) -> bool {
+    System::new().is_ok_and(|mut sys| pid_is_alive(&mut sys, pid))
+}
+
+fn pid_is_alive(sys: &mut System, pid: u32) -> bool {
     let pid = Pid::from_u32(pid);
-    let mut sys = System::new();
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         true,
@@ -216,9 +220,8 @@ pub fn clear(product: &str) -> Result<()> {
 /// running.
 ///
 /// Designed to be called at the start of every CLI invocation: cheap
-/// (one `readdir` + one [`is_pid_alive`] per entry) and idempotent.
-/// Errors are silently ignored — GC failures must never block real
-/// work.
+/// (one `readdir` and one process query per session) and idempotent.
+/// If the process table cannot be opened, existing sessions are kept.
 pub fn gc_dead_sessions(product: &str) {
     let dir = match sessions_dir(product) {
         Ok(d) => d,
@@ -227,6 +230,9 @@ pub fn gc_dead_sessions(product: &str) {
     let entries = match fs::read_dir(&dir) {
         Ok(it) => it,
         Err(_) => return,
+    };
+    let Ok(mut sys) = System::new() else {
+        return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -245,7 +251,7 @@ pub fn gc_dead_sessions(product: &str) {
         let Ok(pid) = stem.parse::<u32>() else {
             continue;
         };
-        if !is_pid_alive(pid) {
+        if !pid_is_alive(&mut sys, pid) {
             let _ = fs::remove_file(&path);
         }
     }
