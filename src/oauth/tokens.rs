@@ -124,7 +124,7 @@ impl TokenSet {
 /// Current Unix time. A free function so tests can pass an explicit `now`
 /// everywhere the value matters.
 pub fn now_unix() -> i64 {
-    chrono::Utc::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }
 
 /// How a host names its two keychain entries per connection.

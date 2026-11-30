@@ -1,5 +1,13 @@
 # Upgrade Guide
 
+## Timestamps in the Kunobi fork
+
+Timestamp fields and verifier clock callbacks use `jiff::Timestamp`. Replace
+`Utc::now()` with `Timestamp::now()` and construct fixed Unix timestamps with
+`Timestamp::from_second(seconds)?`. OIDC serializes timestamp claims as Unix
+seconds. The optional `accept-rfc3339-timestamps` feature still accepts
+RFC 3339 strings.
+
 ## Upgrading from 3.x to 4.x
 
 The 4.0 release includes breaking changes to address several long-standing API issues, along with

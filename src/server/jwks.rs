@@ -615,7 +615,7 @@ async fn insert_validated(
         .get("exp")
         .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.floor() as i64)))
         .map(|exp| {
-            let now_unix = chrono::Utc::now().timestamp();
+            let now_unix = jiff::Timestamp::now().as_second();
             Duration::from_secs(exp.saturating_sub(now_unix).max(0) as u64)
         })
         .unwrap_or(cache.ttl);
@@ -1415,7 +1415,7 @@ mod tests {
             ttl: Duration::from_secs(300),
         };
 
-        let now_unix = chrono::Utc::now().timestamp();
+        let now_unix = jiff::Timestamp::now().as_second();
         let mut claims: HashMap<String, serde_json::Value> = HashMap::new();
         // Token expires in 5s -- well below the 300s ttl.
         claims.insert("exp".into(), serde_json::Value::from(now_unix + 5));
@@ -1444,7 +1444,7 @@ mod tests {
             entries: RwLock::new(HashMap::new()),
             ttl: Duration::from_secs(300),
         };
-        let now_unix = chrono::Utc::now().timestamp();
+        let now_unix = jiff::Timestamp::now().as_second();
 
         // Pre-fill to the cap with synthetic entries that have varying exps
         // (so eviction can pick a clear "oldest" by valid_until).
@@ -1550,7 +1550,7 @@ mod tests {
             ttl: Duration::from_secs(300),
         };
         let mut claims = HashMap::new();
-        let exp = chrono::Utc::now().timestamp() as f64 + 5.5;
+        let exp = jiff::Timestamp::now().as_second() as f64 + 5.5;
         claims.insert("exp".to_string(), serde_json::json!(exp));
 
         insert_validated(&cache, [7u8; 32], &claims).await;

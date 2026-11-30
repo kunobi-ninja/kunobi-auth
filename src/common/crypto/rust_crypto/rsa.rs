@@ -6,17 +6,15 @@
 //! Implementations of the [`JwtSigner`] and [`JwtVerifier`] traits for the
 //! RSA family of algorithms using RustCrypto.
 
-use jsonwebtoken::signature::{self, RandomizedSigner, SignatureEncoding, Signer, Verifier};
+use jsonwebtoken::signature::{self, Signer, Verifier};
 use jwt_rand as rand;
 use jwt_rsa::{
-    self as rsa, BigUint, Pkcs1v15Sign, Pss, RsaPublicKey,
-    pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey},
-    pkcs1v15::SigningKey,
+    BoxedUint, Pkcs1v15Sign, PrivateKey, Pss, PublicKey,
+    pkcs1::{DecodeRsaPrivateKey, RsaPublicKeyRef},
     pkcs8::AssociatedOid,
-    pss::BlindedSigningKey,
     traits::SignatureScheme,
 };
-use jwt_sha2::{
+use sha2::{
     Sha256, Sha384, Sha512,
     digest::{Digest, FixedOutputReset},
 };
@@ -35,16 +33,38 @@ fn try_sign_rsa<H>(
 where
     H: Digest + AssociatedOid + FixedOutputReset,
 {
-    let mut rng = rand::thread_rng();
-    let private_key = rsa::RsaPrivateKey::from_pkcs1_der(encoding_key.as_bytes())
+    let mut rng = rand::rngs::SysRng;
+    let private_key = PrivateKey::from_pkcs1_der(encoding_key.as_bytes())
         .map_err(signature::Error::from_source)?;
+    let digest = H::digest(msg);
     if pss {
-        let signing_key = BlindedSigningKey::<H>::new(private_key);
-        Ok(signing_key.sign_with_rng(&mut rng, msg).to_vec())
+        private_key.sign_with_rng(&mut rng, Pss::<H>::new(), &digest)
     } else {
-        let signing_key = SigningKey::<H>::new(private_key);
-        Ok(signing_key.sign_with_rng(&mut rng, msg).to_vec())
+        private_key.sign_with_rng(&mut rng, Pkcs1v15Sign::new::<H>(), &digest)
     }
+    .map_err(signature::Error::from_source)
+}
+
+fn decode_component(bytes: &[u8]) -> BoxedUint {
+    // Leading zero bytes do not contribute to the precision of a JWK integer.
+    match bytes.iter().position(|&byte| byte != 0) {
+        Some(start) => BoxedUint::from_be_slice_vartime(&bytes[start..]),
+        None => BoxedUint::zero(),
+    }
+}
+
+fn public_key_from_components(modulus: &[u8], exponent: &[u8]) -> jwt_rsa::Result<PublicKey> {
+    PublicKey::new_with_size_limits(
+        decode_component(modulus),
+        decode_component(exponent),
+        PublicKey::MIN_SIZE..=4096,
+    )
+}
+
+pub(super) fn public_key_from_der(der: &[u8]) -> std::result::Result<PublicKey, signature::Error> {
+    let key = RsaPublicKeyRef::try_from(der).map_err(signature::Error::from_source)?;
+    public_key_from_components(key.modulus.as_bytes(), key.public_exponent.as_bytes())
+        .map_err(signature::Error::from_source)
 }
 
 fn verify_rsa<S: SignatureScheme, H: Digest + AssociatedOid>(
@@ -55,21 +75,14 @@ fn verify_rsa<S: SignatureScheme, H: Digest + AssociatedOid>(
 ) -> std::result::Result<(), signature::Error> {
     let digest = H::digest(msg);
 
-    match decoding_key.kind() {
-        DecodingKeyKind::SecretOrDer(bytes) => {
-            RsaPublicKey::from_pkcs1_der(bytes)
-                .map_err(signature::Error::from_source)?
-                .verify(scheme, &digest, signature)
-                .map_err(signature::Error::from_source)?;
-        }
+    let key = match decoding_key.kind() {
+        DecodingKeyKind::SecretOrDer(bytes) => public_key_from_der(bytes)?,
         DecodingKeyKind::RsaModulusExponent { n, e } => {
-            RsaPublicKey::new(BigUint::from_bytes_be(n), BigUint::from_bytes_be(e))?
-                .verify(scheme, &digest, signature)
-                .map_err(signature::Error::from_source)?;
+            public_key_from_components(n, e).map_err(signature::Error::from_source)?
         }
     };
-
-    Ok(())
+    key.verify(scheme, &digest, signature)
+        .map_err(signature::Error::from_source)
 }
 
 macro_rules! define_rsa_signer {
@@ -121,7 +134,7 @@ macro_rules! define_rsa_verifier {
                 signature: &Vec<u8>,
             ) -> std::result::Result<(), signature::Error> {
                 if $pss {
-                    verify_rsa::<Pss, $hash>(Pss::new::<$hash>(), &self.0, msg, signature)
+                    verify_rsa::<_, $hash>(Pss::<$hash>::new(), &self.0, msg, signature)
                 } else {
                     verify_rsa::<_, $hash>(Pkcs1v15Sign::new::<$hash>(), &self.0, msg, signature)
                 }

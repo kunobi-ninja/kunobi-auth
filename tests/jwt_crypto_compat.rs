@@ -47,9 +47,9 @@ fn unhex(value: &str) -> Vec<u8> {
 fn keys(algorithm: Algorithm) -> (EncodingKey, DecodingKey, DecodingKey) {
     match algorithm {
         Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512 => (
-            EncodingKey::from_secret(b"migration test secret"),
-            DecodingKey::from_secret(b"migration test secret"),
-            DecodingKey::from_secret(b"different secret"),
+            EncodingKey::from_secret(b"migration test secret").unwrap(),
+            DecodingKey::from_secret(b"migration test secret").unwrap(),
+            DecodingKey::from_secret(b"different secret").unwrap(),
         ),
         Algorithm::RS256
         | Algorithm::RS384
@@ -130,7 +130,7 @@ fn every_algorithm_preserves_jwt_acceptance_and_rejection() {
         ) {
             EncodingKey::from_rsa_der(b"not an RSA key")
         } else {
-            EncodingKey::from_secret(b"not an asymmetric key")
+            EncodingKey::from_secret(b"not an asymmetric key").unwrap()
         };
         assert!(encode(&Header::new(algorithm), &claims, &wrong_family).is_err());
     }
@@ -174,7 +174,7 @@ fn private_key_jwks_preserve_components_and_thumbprints() {
 #[test]
 fn hmac_matches_rfc4231_case_one() {
     kunobi_auth::ensure_crypto_provider();
-    let key = EncodingKey::from_secret(&[0x0b; 20]);
+    let key = EncodingKey::from_secret(&[0x0b; 20]).unwrap();
     for (algorithm, expected) in [
         (
             Algorithm::HS256,
@@ -269,8 +269,8 @@ fn provider_refuses_valid_key_material_with_the_wrong_key_family() {
             )
         } else {
             (
-                EncodingKey::from_secret(encoding_key.as_bytes()),
-                DecodingKey::from_secret(public_bytes),
+                EncodingKey::from_secret(encoding_key.as_bytes()).unwrap(),
+                DecodingKey::from_secret(public_bytes).unwrap(),
             )
         };
         // The bytes stay valid for the algorithm. Only the declared family changes.
@@ -284,8 +284,8 @@ fn provider_refuses_valid_key_material_with_the_wrong_key_family() {
 #[test]
 fn hmac_matches_rfc4231_case_two() {
     kunobi_auth::ensure_crypto_provider();
-    let encoding_key = EncodingKey::from_secret(b"Jefe");
-    let decoding_key = DecodingKey::from_secret(b"Jefe");
+    let encoding_key = EncodingKey::from_secret(b"Jefe").unwrap();
+    let decoding_key = DecodingKey::from_secret(b"Jefe").unwrap();
     let message = b"what do ya want for nothing?";
     for (algorithm, expected) in [
         (

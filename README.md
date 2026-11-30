@@ -50,15 +50,17 @@ features. Kunobi-auth installs the selected provider before its JWT operations.
 An application-installed provider wins; when both auth features are enabled,
 Kunobi-auth prefers RustCrypto. TLS selection is separate.
 
-The RustCrypto provider uses jsonwebtoken 11's public extension API. It retains
-jsonwebtoken's public types and process-wide provider. Call
-`kunobi_auth::ensure_crypto_provider()` before using jsonwebtoken directly, and
-disable jsonwebtoken's built-in `rust_crypto` feature throughout the dependency
-graph. Enabling that upstream feature would retain its older curve dependencies.
+The RustCrypto provider uses jsonwebtoken 12's public extension API. Call
+`kunobi_auth::ensure_crypto_provider()` before using jsonwebtoken directly to
+select Kunobi's provider, which limits RSA public keys to 4096 bits.
 
 The `oauth` feature does not use JWT validation or require a JWT crypto backend.
 
 Install from [crates.io](https://crates.io/crates/kunobi-auth). Release notes live on [GitHub Releases](https://github.com/kunobi-ninja/kunobi-auth/releases) — that page is canonical; this repo keeps no CHANGELOG file.
+
+Audit observers now receive a `jiff::Timestamp` in `AuditEntry::timestamp`.
+Use `as_second()` for Unix seconds and `to_string()` for an RFC 3339 UTC
+timestamp.
 
 ## Client usage
 

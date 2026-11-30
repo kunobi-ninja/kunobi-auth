@@ -54,7 +54,7 @@ impl TestProvider {
     async fn start(case: TokenCase, rotated_refresh: Option<&str>) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let issuer = format!("http://{}", listener.local_addr().unwrap());
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let expires_at = now + 600;
         let mut claims = json!({
             "iss": issuer,
@@ -72,7 +72,10 @@ impl TestProvider {
 
         kunobi_auth::ensure_crypto_provider();
         let (algorithm, key) = if matches!(case, TokenCase::WrongAlgorithm) {
-            (Algorithm::HS256, EncodingKey::from_secret(b"test-secret"))
+            (
+                Algorithm::HS256,
+                EncodingKey::from_secret(b"test-secret").unwrap(),
+            )
         } else {
             (
                 Algorithm::ES256,

@@ -377,7 +377,9 @@ fn set_dir_mode_0700(_path: &std::path::Path) -> Result<()> {
 }
 
 fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
+    jiff::Timestamp::now()
+        .display_with_offset(jiff::tz::Offset::UTC)
+        .to_string()
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

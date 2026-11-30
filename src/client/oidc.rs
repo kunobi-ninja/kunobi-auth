@@ -218,7 +218,7 @@ pub async fn browser_login(
 
     let id_token_str = id_token.to_string();
     let refresh_token = token_response.refresh_token().map(|t| t.secret().clone());
-    let expires_at = Some(claims.expiration().timestamp());
+    let expires_at = Some(claims.expiration().as_second());
 
     Ok(StoredToken::new(
         id_token_str,
@@ -277,7 +277,7 @@ pub async fn refresh(
     }
     let id_token_str = id_token.to_string();
     let new_refresh = response.refresh_token().map(|t| t.secret().clone());
-    let expires_at = Some(claims.expiration().timestamp());
+    let expires_at = Some(claims.expiration().as_second());
 
     Ok(StoredToken::new(
         id_token_str,
@@ -844,7 +844,7 @@ async fn finalize_device_token(
 
     let expires_at = claims.get("exp").and_then(|v| v.as_i64()).or_else(|| {
         body.expires_in
-            .map(|s| chrono::Utc::now().timestamp() + s as i64)
+            .map(|s| jiff::Timestamp::now().as_second() + s as i64)
     });
 
     Ok(StoredToken::new(

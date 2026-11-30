@@ -97,8 +97,17 @@ pub fn http_client(request: HttpRequest) -> Result<HttpResponse, HttpClientError
         || -> Result<HttpResponse, HttpClientError<reqwest::Error>> {
             #[cfg(feature = "reqwest-blocking")]
             {
-                use openidconnect::SyncHttpClient;
-                reqwest::blocking::Client::default().call(clone_request(&request))
+                let request = clone_request(&request).try_into().map_err(Box::new)?;
+                let mut response = reqwest::blocking::Client::default()
+                    .execute(request)
+                    .map_err(Box::new)?;
+                let mut result = http::Response::builder()
+                    .status(response.status())
+                    .version(response.version());
+                *result.headers_mut().expect("valid response headers") =
+                    std::mem::take(response.headers_mut());
+                let body = response.bytes().map_err(Box::new)?.to_vec();
+                Ok(result.body(body)?)
             }
             #[cfg(not(feature = "reqwest-blocking"))]
             {
