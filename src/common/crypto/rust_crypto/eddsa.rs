@@ -11,7 +11,7 @@ use jsonwebtoken::errors::{ErrorKind, Result, new_error};
 use jsonwebtoken::signature::{Error, Signer, Verifier};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey};
 use jwt_ed25519_dalek::pkcs8::DecodePrivateKey;
-use jwt_ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use jwt_ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 
 pub struct EdDSASigner(SigningKey);
 

@@ -13,7 +13,6 @@ use jsonwebtoken::signature::{Error, Signer, Verifier};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey};
 use jwt_p256 as p256;
 use jwt_p384 as p384;
-use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{
     Signature as Signature256, SigningKey as SigningKey256, VerifyingKey as VerifyingKey256,
 };

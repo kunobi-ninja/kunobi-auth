@@ -4,7 +4,7 @@ use crate::common::AuthIdentity;
 #[derive(Debug, Clone)]
 pub struct AuditEntry {
     /// When the audited action occurred.
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
     /// Authenticated identity, if any.
     pub identity: Option<AuthIdentity>,
     /// Action that was attempted.
@@ -76,7 +76,7 @@ mod tests {
 
     fn sample_entry(identity: Option<AuthIdentity>) -> AuditEntry {
         AuditEntry {
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             identity,
             action: "read".to_string(),
             resource: "/v1/pods".to_string(),
@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn test_audit_entry_denied_outcome() {
         let entry = AuditEntry {
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             identity: None,
             action: "write".to_string(),
             resource: "/v1/secrets".to_string(),
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn test_audit_entry_error_outcome() {
         let entry = AuditEntry {
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             identity: None,
             action: "delete".to_string(),
             resource: "/v1/deployments".to_string(),

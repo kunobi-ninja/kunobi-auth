@@ -67,7 +67,7 @@ impl StoredToken {
     pub fn is_expired(&self) -> bool {
         match self.expires_at {
             // saturating_sub: a crafted `exp` near i64::MIN must not wrap.
-            Some(exp) => chrono::Utc::now().timestamp() > exp.saturating_sub(60),
+            Some(exp) => jiff::Timestamp::now().as_second() > exp.saturating_sub(60),
             None => true,
         }
     }
@@ -328,7 +328,7 @@ mod tests {
         StoredToken::new(
             "eyJhbGciOiJSUzI1NiJ9.test".to_string(),
             Some("refresh-abc".to_string()),
-            Some(chrono::Utc::now().timestamp() + 3600),
+            Some(jiff::Timestamp::now().as_second() + 3600),
             "https://issuer.example.com".to_string(),
         )
     }
@@ -337,7 +337,7 @@ mod tests {
         StoredToken::new(
             "eyJhbGciOiJSUzI1NiJ9.expired".to_string(),
             None,
-            Some(chrono::Utc::now().timestamp() - 120),
+            Some(jiff::Timestamp::now().as_second() - 120),
             "https://issuer.example.com".to_string(),
         )
     }
@@ -360,7 +360,7 @@ mod tests {
         let token = StoredToken::new(
             "jwt".to_string(),
             None,
-            Some(chrono::Utc::now().timestamp() + 30),
+            Some(jiff::Timestamp::now().as_second() + 30),
             "https://issuer.example.com".to_string(),
         );
         assert!(token.is_expired());

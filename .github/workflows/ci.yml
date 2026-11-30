@@ -84,9 +84,9 @@ jobs:
       - name: Build docs (OAuth only)
         run: cargo doc --lib --no-deps --no-default-features --features oauth
 
-      - name: Verify standalone OAuth package
+      - name: Verify workspace packages
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.prepublish == true) }}
-        run: cargo package --locked --no-default-features --features oauth
+        run: cargo package --locked --workspace --all-features
 
       - name: Coverage
         run: |

@@ -28,7 +28,7 @@ fn an_application_installed_provider_keeps_precedence() {
     kunobi_auth::ensure_crypto_provider();
     let error = sign(
         b"message",
-        &EncodingKey::from_secret(b"secret"),
+        &EncodingKey::from_secret(b"secret").unwrap(),
         Algorithm::HS256,
     )
     .unwrap_err();

@@ -6,14 +6,10 @@
 use jwt_ed25519_dalek::SigningKey as Ed25519SigningKey;
 use jwt_p256 as p256;
 use jwt_p384 as p384;
-use jwt_rsa::{
-    RsaPrivateKey, RsaPublicKey,
-    pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey},
-    traits::PublicKeyParts,
-};
-use jwt_sha2::{Digest, Sha256, Sha384, Sha512};
+use jwt_rsa::{PrivateKey, pkcs1::DecodeRsaPrivateKey, traits::PublicKeyParts};
 use p256::{ecdsa::SigningKey as P256SigningKey, pkcs8::DecodePrivateKey};
 use p384::ecdsa::SigningKey as P384SigningKey;
+use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey,
@@ -28,16 +24,22 @@ mod hmac;
 mod rsa;
 
 fn rsa_components_from_private_key(key_content: &[u8]) -> errors::Result<(Vec<u8>, Vec<u8>)> {
-    let private_key = RsaPrivateKey::from_pkcs1_der(key_content)
+    let private_key = PrivateKey::from_pkcs1_der(key_content)
         .map_err(|e| ErrorKind::InvalidRsaKey(e.to_string()))?;
     let public_key = private_key.to_public_key();
-    Ok((public_key.n().to_bytes_be(), public_key.e().to_bytes_be()))
+    Ok((
+        public_key.n().to_be_bytes_trimmed_vartime().into_vec(),
+        public_key.e().to_be_bytes_trimmed_vartime().into_vec(),
+    ))
 }
 
 fn rsa_components_from_public_key(key_content: &[u8]) -> errors::Result<(Vec<u8>, Vec<u8>)> {
-    let public_key = RsaPublicKey::from_pkcs1_der(key_content)
+    let public_key = rsa::public_key_from_der(key_content)
         .map_err(|e| ErrorKind::InvalidRsaKey(e.to_string()))?;
-    Ok((public_key.n().to_bytes_be(), public_key.e().to_bytes_be()))
+    Ok((
+        public_key.n().to_be_bytes_trimmed_vartime().into_vec(),
+        public_key.e().to_be_bytes_trimmed_vartime().into_vec(),
+    ))
 }
 
 fn ec_components_from_private_key(

@@ -1,7 +1,7 @@
 use crate::types::localized::join_language_tag_key;
 use crate::{LanguageTag, LocalizedClaim};
 
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use serde::de::value::MapDeserializer;
 use serde::de::{DeserializeOwned, Deserializer, Error, MapAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
@@ -404,25 +404,26 @@ impl Display for Boolean {
     }
 }
 
-/// Timestamp as seconds since the unix epoch, or optionally an ISO 8601 string.
+/// A numeric date as seconds since the unix epoch, or optionally an ISO 8601 string.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
-pub(crate) enum Timestamp {
+pub(crate) enum NumericDate {
     Seconds(serde_json::Number),
     #[cfg(feature = "accept-rfc3339-timestamps")]
     Rfc3339(String),
 }
-impl Timestamp {
+impl NumericDate {
     // The spec is ambiguous about whether seconds should be expressed as integers, or
     // whether floating-point values are allowed. For compatibility with a wide range of
     // clients, we round down to the nearest second.
-    pub(crate) fn from_utc(utc: &DateTime<Utc>) -> Self {
-        Timestamp::Seconds(utc.timestamp().into())
+    pub(crate) fn from_timestamp(timestamp: &Timestamp) -> Self {
+        let seconds = timestamp.as_second() - i64::from(timestamp.subsec_nanosecond() < 0);
+        NumericDate::Seconds(seconds.into())
     }
 
-    pub(crate) fn to_utc(&self) -> Result<DateTime<Utc>, ()> {
+    pub(crate) fn to_timestamp(&self) -> Result<Timestamp, ()> {
         match self {
-            Timestamp::Seconds(seconds) => {
+            NumericDate::Seconds(seconds) => {
                 let (secs, nsecs) = if seconds.is_i64() {
                     (seconds.as_i64().ok_or(())?, 0u32)
                 } else {
@@ -433,34 +434,32 @@ impl Timestamp {
                         ((secs_f64 - secs) * 1_000_000_000.).floor() as u32,
                     )
                 };
-                Utc.timestamp_opt(secs, nsecs).single().ok_or(())
+                Timestamp::from_nanosecond(i128::from(secs) * 1_000_000_000 + i128::from(nsecs))
+                    .map_err(|_| ())
             }
             #[cfg(feature = "accept-rfc3339-timestamps")]
-            Timestamp::Rfc3339(iso) => {
-                let datetime = DateTime::parse_from_rfc3339(iso).map_err(|_| ())?;
-                Ok(datetime.into())
-            }
+            NumericDate::Rfc3339(iso) => iso.parse().map_err(|_| ()),
         }
     }
 }
 
-impl Display for Timestamp {
+impl Display for NumericDate {
     fn fmt(&self, f: &mut Formatter) -> Result<(), std::fmt::Error> {
         match self {
-            Timestamp::Seconds(seconds) => Display::fmt(seconds, f),
+            NumericDate::Seconds(seconds) => Display::fmt(seconds, f),
             #[cfg(feature = "accept-rfc3339-timestamps")]
-            Timestamp::Rfc3339(iso) => Display::fmt(iso, f),
+            NumericDate::Rfc3339(iso) => Display::fmt(iso, f),
         }
     }
 }
 
-impl<'de> DeserializeAs<'de, DateTime<Utc>> for Timestamp {
-    fn deserialize_as<D>(deserializer: D) -> Result<DateTime<Utc>, D::Error>
+impl<'de> DeserializeAs<'de, Timestamp> for NumericDate {
+    fn deserialize_as<D>(deserializer: D) -> Result<Timestamp, D::Error>
     where
         D: Deserializer<'de>,
     {
-        let seconds: Timestamp = Deserialize::deserialize(deserializer)?;
-        seconds.to_utc().map_err(|_| {
+        let seconds: NumericDate = Deserialize::deserialize(deserializer)?;
+        seconds.to_timestamp().map_err(|_| {
             serde::de::Error::custom(format!(
                 "failed to parse `{}` as UTC datetime (in seconds)",
                 seconds
@@ -469,12 +468,25 @@ impl<'de> DeserializeAs<'de, DateTime<Utc>> for Timestamp {
     }
 }
 
-impl SerializeAs<DateTime<Utc>> for Timestamp {
-    fn serialize_as<S>(source: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error>
+impl SerializeAs<Timestamp> for NumericDate {
+    fn serialize_as<S>(source: &Timestamp, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        Timestamp::from_utc(source).serialize(serializer)
+        NumericDate::from_timestamp(source).serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn numeric_dates_floor_fractional_seconds_on_both_sides_of_epoch() {
+    for (json, seconds) in [("1.75", "1"), ("-0.25", "-1"), ("-1.25", "-2")] {
+        let date: NumericDate = serde_json::from_str(json).unwrap();
+        let timestamp = date.to_timestamp().unwrap();
+        assert_eq!(
+            serde_json::to_string(&NumericDate::from_timestamp(&timestamp)).unwrap(),
+            seconds
+        );
     }
 }
 

@@ -8,13 +8,7 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 # decision below.
 yanked = "deny"
 ignore = [
-    # RUSTSEC-2023-0071 is the RSA Marvin timing advisory. There is no fixed
-    # rsa crate release currently available. Auth's OIDC and SSH paths parse
-    # public keys and verify signatures. The optional JWT provider also supports
-    # RSA signing; this existing exception does not resolve that timing risk.
-    "RUSTSEC-2023-0071",
-    # Chrono is unmaintained (informational). The public audit event
-    # exposes its timestamp type. Revisit when changing that API.
+    # Chrono is unmaintained (informational). OAuth2 5 still depends on it.
     "RUSTSEC-2026-0543",
 ]
 
